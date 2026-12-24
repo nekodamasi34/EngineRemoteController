@@ -128,6 +128,7 @@ enum class EnginePane(val title: String) {
     CONNECTION("接続"),
     OPERATION("操作"),
     AI_MONITOR("AI監視"),
+    BATTERY("電圧"),
     SETTINGS("設定"),
     LOG("ログ")
 }
@@ -135,7 +136,7 @@ enum class EnginePane(val title: String) {
 class MainActivity : ComponentActivity() {
     private lateinit var relayManager: BluetoothRelayManager
     private lateinit var relayController: RelayController
-    private var relayService: RelayService? = null
+    private var relayService by mutableStateOf<RelayService?>(null)
     private var serviceBound = false
     private var activityClosing = false
     private var remoteUrl by mutableStateOf("")
@@ -467,6 +468,7 @@ class MainActivity : ComponentActivity() {
                         AiMonitorPane(modifier = Modifier.weight(1f).fillMaxWidth())
                     }
 
+                    EnginePane.BATTERY -> BatteryScreen(relayService?.battery, Modifier.weight(1f).fillMaxWidth())
                     EnginePane.SETTINGS -> SettingsPane(
                         modifier = Modifier
                             .weight(1f)
@@ -961,6 +963,7 @@ class MainActivity : ComponentActivity() {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(key = "camera_settings") { CameraSettingsPane { relayService?.cameraManager } }
+            item(key = "battery_settings") { BatterySettingsPane(relayService?.battery) }
             item(key = "remote_settings") {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

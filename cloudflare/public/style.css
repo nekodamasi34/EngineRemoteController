@@ -34,3 +34,7 @@
   font-size: 0.75rem;
   font-weight: 700;
 }
+#voltage { font-size: 1.6rem; font-variant-numeric: tabular-nums; }
+#battery-chart { width: 100%; height: clamp(120px, 25vw, 220px); display: block; margin-top: 12px; }
+#battery-history summary { cursor: pointer; padding: 10px 0; }
+#battery-hours { font: inherit; padding: 6px; }

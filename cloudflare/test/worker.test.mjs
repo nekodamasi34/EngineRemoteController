@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import worker from '../src/worker.mjs';
+import { cleanupBattery } from '../src/battery.mjs';
 import { demand } from '../src/camera.mjs';
 import { cleanupAiEvents } from '../src/ai-events.mjs';
 
 class D1 {
   constructor() {
     this.sqlite = new DatabaseSync(':memory:');
-    for (const name of ['0001_initial', '0002_camera', '0003_ai_events']) {
+    for (const name of ['0001_initial', '0002_camera', '0003_ai_events', '0004_battery']) {
       this.sqlite.exec(readFileSync(new URL(`../migrations/${name}.sql`, import.meta.url), 'utf8'));
     }
   }
@@ -260,4 +261,62 @@ test('AI history pages deterministically when timestamps match', async () => {
   assert.equal(next.events.length,1);
   assert.equal(next.next,null);
   assert.ok(next.events[0].eventId < page.events.at(-1).eventId);
+});
+
+function reading() {
+  const start = Math.floor(Date.now()/60000)*60000 - 60000;
+  return {connected:true, valid:true, warning:'NONE', status:'LIVE', observedAt:Date.now(),
+    voltage:12.8, sampleRateHz:10, sampleCount:50, minVoltage:12, maxVoltage:13, averageVoltage:12.7,
+    minute:{start, minVoltage:8, maxVoltage:14, averageVoltage:12.6, lastVoltage:12.8, sampleCount:600}};
+}
+function telemetry(battery,results=[]) {
+  return call('/api/device/poll',{deviceId:env.DEVICE_ID,sessionId,state:ready,results,battery},
+    false,{Authorization:'Bearer '+env.DEVICE_TOKEN});
+}
+test('battery poll, deduplication, history authorization and expiry',async()=>{
+  const b=reading();
+  assert.equal((await telemetry(b)).status,200);
+  await telemetry(b);
+  assert.equal((await (await call('/api/status')).json()).battery.voltage,12.8);
+  const path='/api/battery/history';
+  assert.equal((await call(path,undefined,false)).status,401);
+  assert.equal((await call(path+'?hours=721')).status,400);
+  const data=await (await call(path)).json();
+  assert.equal(data.points.length,1);
+  assert.equal(data.points[0].low,8);
+  assert.equal(data.points[0].samples,600);
+  await cleanupBattery(env,b.minute.start+30*86400000+1);
+  assert.equal((await (await call(path)).json()).points.length,0);
+});
+test('invalid telemetry cannot interrupt legacy commands or results',async()=>{
+  await poll();
+  assert.equal((await (await call('/api/status')).json()).battery,null);
+  for (const patch of [{voltage:'12'}, {voltage:28}, {sampleCount:501}, {observedAt:Date.now()+60000},
+      {extra:'x'.repeat(1200)}, {sampleRateHz:-2}, {warning:'invalid'}]) {
+    assert.equal((await telemetry({...reading(),...patch})).status,200);
+    assert.equal((await (await call('/api/status')).json()).battery,null);
+  }
+  await command();
+  env.DB.sqlite.exec('DROP TABLE battery_latest');
+  const {command:c}=await (await telemetry(reading())).json();
+  assert.equal(c.id,'command-1');
+  await telemetry(reading(),[{id:c.id,claimId:c.claimId,state:'succeeded',message:'OK'}]);
+  assert.equal((await (await call('/api/status')).json()).commands[0].state,'succeeded');
+});
+test('stale telemetry, invalid aggregate and bounded weighted history',async()=>{
+  const b=reading();
+  b.observedAt-=20000;
+  b.minute.sampleCount=0;
+  await telemetry(b);
+  const {battery}=await (await call('/api/status')).json();
+  assert.equal(battery.valid,false);
+  assert.equal(battery.voltage,null);
+  assert.equal(env.DB.sqlite.prepare('SELECT count(*) n FROM battery_minutes').get().n,0);
+  const put=env.DB.sqlite.prepare('INSERT INTO battery_minutes VALUES(?,?,?,?,?,?,?)');
+  for(let i=0;i<1440;i++) put.run(env.DEVICE_ID,b.minute.start-i*60000,i%2?8:12,14,i%2?10:14,13,i%2?1:3);
+  const data=await (await call('/api/battery/history?hours=24')).json();
+  assert.equal(data.points.length,720);
+  assert.equal(data.points[10].mean,13);
+  assert.equal(data.points[10].low,8);
+  assert.equal(data.points[10].high,14);
 });

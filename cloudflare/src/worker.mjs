@@ -1,4 +1,5 @@
 import { demand, camera } from './camera.mjs';
+import { saveBattery, latestBattery, batteryHistory, cleanupBattery } from './battery.mjs';
 import { cleanupAiEvents, getAiImage, listAiEvents, saveAiEvent } from './ai-events.mjs';
 const encoder = new TextEncoder();
 const ONLINE_MS = 20_000;
@@ -71,7 +72,8 @@ async function status(env) {
   const now = Date.now();
   const d = await statement(env, 'SELECT * FROM devices WHERE id = ?', env.DEVICE_ID).first();
   const rows = await statement(env, 'SELECT id,action,duration_ms,created_at,expires_at,state,claimed_at,result FROM commands WHERE device_id=? ORDER BY created_at DESC LIMIT 20', env.DEVICE_ID).all();
-  return json({ serverTime: now, device: d ? {
+  const battery = await latestBattery(env,d?.last_seen,now).catch(() => null);
+  return json({ serverTime: now, battery, device: d ? {
     id: d.id, online: now - d.last_seen <= ONLINE_MS, lastSeen: d.last_seen,
     connected: !!d.connected, ready: !!d.ready, busy: !!d.busy,
     status: d.status, channels: JSON.parse(d.channels)
@@ -112,7 +114,7 @@ async function createCommand(request, env) {
   return json({ id: b.id, state: 'queued' }, 201);
 }
 
-async function poll(request, env) {
+async function poll(request, env, ctx) {
   const b = await body(request), s = b.state;
   if (b.deviceId !== env.DEVICE_ID || !id(b.sessionId) || !s ||
       !['connected', 'ready', 'busy'].every(k => typeof s[k] === 'boolean') ||
@@ -139,6 +141,12 @@ async function poll(request, env) {
     +(s.ready && !s.busy && s.channels.every(c => c === 'OFF'))));
   const results = await env.DB.batch(queries);
   const c = results.at(-1).results?.[0];
+  if (b.battery) {
+    // Telemetry must never delay or roll back a relay claim or result.
+    const save = saveBattery(env, b.battery, now).catch(() => console.warn('電圧保存失敗'));
+    if (ctx) ctx.waitUntil(save);
+    else await save;
+  }
   return json({ serverTime: now, pollAfterMs: 5000, command: c ? {
     id: c.id, action: c.action, durationMs: c.duration_ms, expiresAt: c.expires_at, claimId: c.claim_id
   } : null, camera: await demand(env).catch(() => ({mode:"off",expiresAt:0,detailUntil:0})) });
@@ -147,8 +155,9 @@ async function poll(request, env) {
 export default {
   async scheduled(controller, env, ctx) {
     ctx.waitUntil(cleanupAiEvents(env, controller.scheduledTime));
+    ctx.waitUntil(cleanupBattery(env, controller.scheduledTime).catch(() => console.warn('電圧履歴削除失敗')));
   },
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     try {
@@ -163,7 +172,7 @@ export default {
         const cookie = `${COOKIE}=${payload}.${await signature(payload, env.OPERATOR_TOKEN)}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=28800`;
         return json({ ok: true }, 200, { 'Set-Cookie': cookie });
       }
-      if (url.pathname === '/api/device/poll' && request.method === 'POST') { await device(request, env); return await poll(request, env); }
+      if (url.pathname === '/api/device/poll' && request.method === 'POST') { await device(request, env); return await poll(request, env, ctx); }
       if (url.pathname === '/api/device/ai/events' && request.method === 'POST') {
         await device(request, env);
         return json(await saveAiEvent(request, env, fail));
@@ -173,6 +182,7 @@ export default {
         try { return json(await camera(request,env,url.pathname,body)); } catch(e) { if(e.status) return json({error:e.message},e.status); throw e; }
       }
       await operator(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/battery/history') return json(await batteryHistory(env,url,fail));
       if (request.method === 'GET' && url.pathname === '/api/ai/events') return json(await listAiEvents(env, url, fail));
       const image = /^\/api\/ai\/events\/([^/]+)\/image$/.exec(url.pathname);
       if (request.method === 'GET' && image) return await getAiImage(env, image[1], fail);

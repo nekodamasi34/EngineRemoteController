@@ -14,6 +14,9 @@ async function api(path, data) {
 function message(text = '') { $('message').textContent = text; }
 function loginView(visible) { if (visible && typeof stopCamera === 'function') stopCamera(); if (visible && typeof clearAiHistory === 'function') clearAiHistory(); $('login-panel').hidden = !visible; $('dashboard').hidden = visible; $('logout').hidden = visible; }
 function disableActions() { $('actions').querySelectorAll('button').forEach(b => b.disabled = true); $('all-off').disabled = true; }
+function updateBattery(value) {
+  try { window.renderBattery?.(value); } catch { console.warn('電圧表示失敗'); }
+}
 function render(data) {
   current = data; const d = data.device;
   $('connection').textContent = !d.online ? 'オフライン' : d.connected ? 'Bluetooth接続中' : 'Bluetooth未接続';
@@ -43,13 +46,19 @@ function render(data) {
 }
 async function refresh() {
   clearTimeout(timer);
-  try { render(await api('/api/status')); loginView(false); }
+  if (document.hidden) return;
+  try {
+    const data = await api('/api/status');
+    render(data); loginView(false);
+    updateBattery(data.battery);
+  }
   catch(e) {
     disableActions(); current = null;
-    if(e.status === 401) { loginView(true); return; }
+    if(e.status === 401) { loginView(true); updateBattery(null); return; }
+    updateBattery(null);
     message('接続状態を確認できません。'+e.message);
   }
-  timer = setTimeout(refresh, document.hidden ? 20000 : 5000);
+  if (!document.hidden) timer = setTimeout(refresh, 5000);
 }
 async function send(action) {
   if (submitting) return;
@@ -67,9 +76,9 @@ $('login-form').addEventListener('submit', async e => {
   catch(e) { message(e.message); } finally { button.disabled = false; }
 });
 $('logout').addEventListener('click', async () => {
-  try { await api('/api/logout', {}); clearTimeout(timer); current = null; loginView(true); message(); }
+  try { await api('/api/logout', {}); clearTimeout(timer); current = null; loginView(true); updateBattery(null); message(); }
   catch(e) { message(e.message); }
 });
 $('all-off').addEventListener('click', () => current && send(current.actions.find(a => a.key === 'all_off')));
-document.addEventListener('visibilitychange', () => { if(!document.hidden && !$('dashboard').hidden) refresh(); });
+document.addEventListener('visibilitychange', () => { if(!document.hidden) refresh(); });
 refresh();
