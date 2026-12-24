@@ -5,6 +5,7 @@
   <title>Engine Remote Controller</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/camera.js" defer></script><script src="/ai-events.js" defer></script>
+  <script src="/battery.js" defer></script>
 </head>
 <body>
   <header><div><span class="eyebrow">ENGINE REMOTE</span><h1>エンジン操作</h1></div><button id="logout" class="quiet" hidden>ログアウト</button></header>
@@ -26,6 +27,20 @@
         <div class="camera-controls"><button data-camera="off">監視OFF</button><button data-camera="normal">通常（5秒）</button><button data-camera="detail">詳細（最大1fps・120秒）</button><button id="camera-refresh">画像更新</button></div>
         <p id="camera-status" role="status">監視OFF</p><p>最終撮影: <span id="camera-time">—</span></p>
         <img id="camera-image" hidden alt="最新のカメラ静止画（クリックで拡大）"><p class="note">OFFはこの画面の閲覧を終了します。他の閲覧者がいる間は監視が続きます。</p>
+      </section>
+      <section class="panel" id="battery-panel">
+        <div class="section-head"><h2>バッテリー電圧</h2><strong id="voltage">—</strong></div>
+        <p id="usb-status"></p><p id="battery-stats"></p>
+        <details id="battery-history">
+          <summary>電圧履歴</summary>
+          <label>表示期間 <select id="battery-hours">
+            <option value="1">直近1時間</option><option value="6">6時間</option>
+            <option value="24">24時間</option><option value="168">7日間</option><option value="720">30日間</option>
+          </select></label>
+          <canvas id="battery-chart" width="1440" height="360" aria-label="電圧履歴"></canvas>
+          <p id="battery-range" class="note"></p>
+          <p class="note">縦線は最低〜最高、青点はサンプル数で重み付けした平均。空白は欠測です。</p>
+        </details>
       </section>
       <section class="panel" id="ai-events-panel">
         <div class="section-head"><h2>AI検知履歴</h2><button id="ai-events-refresh">履歴を取得</button></div>

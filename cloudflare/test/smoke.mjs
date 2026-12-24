@@ -45,3 +45,26 @@ assert.equal((await call('/api/camera/frame',undefined,'none')).status,401);
 assert.equal((await call('/api/camera/watch',{viewerId,mode:'off'})).status,200);
 assert.equal((await (await poll([])).json()).camera.mode,'off');
 console.log('ローカルWorkers/D1/R2: 監視要求、ポーリング連携、模擬JPEG上書き保存、認証付き配信、OFFを検証しました。');
+
+const now = Date.now();
+const minute = {start:Math.floor(now/60000)*60000-60000, minVoltage:8.1, maxVoltage:13,
+  averageVoltage:12.7,lastVoltage:12.8,sampleCount:600};
+const battery = {valid:true,connected:true,status:'LIVE',warning:'NONE',observedAt:now,voltage:12.8,
+  minVoltage:12.6,maxVoltage:13,averageVoltage:12.8,sampleRateHz:10,sampleCount:50,minute};
+assert.equal((await call('/api/battery/history',undefined,'none')).status,401);
+for(let n=0;n<2;n++) {
+  assert.equal((await call('/api/device/poll',{deviceId:'engine-1',sessionId,state,battery},'device')).status,200);
+}
+let snapshot;
+for(let n=0;n<20;n++) {
+  snapshot=(await (await call('/api/status')).json()).battery;
+  if(snapshot?.observedAt===now) break;
+  await new Promise(resolve=>setTimeout(resolve,100));
+}
+assert.equal(snapshot?.voltage,12.8);
+const history=await (await call('/api/battery/history?hours=1')).json();
+const points=history.points.filter(p=>p.time===minute.start);
+assert.equal(points.length,1);
+assert.equal(points[0].samples,600);
+assert.equal(points[0].low,8.1);
+console.log('ローカルWorkers/D1: 電圧の同梱、最新値、履歴認証、分集計と重複防止を検証しました。');

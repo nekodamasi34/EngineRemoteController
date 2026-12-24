@@ -25,6 +25,9 @@ import java.util.concurrent.TimeUnit
 class RelayService : Service() {
     inner class LocalBinder : Binder() { val service: RelayService get() = this@RelayService }
     private val binder = LocalBinder()
+    var battery: UsbSerialManager? = null
+        private set
+    private var sentMinute = -1L
     private val listeners = CopyOnWriteArrayList<(RelayUpdate) -> Unit>()
     private val remoteLock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -49,6 +52,7 @@ class RelayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        battery = runCatching { UsbSerialManager(applicationContext) }.getOrNull()
         controller = RelayController(BluetoothRelayManager(applicationContext)) { update ->
             currentUpdate = update
             // RelayController calls back with its own lock held: never acquire remoteLock here.
@@ -120,6 +124,7 @@ class RelayService : Service() {
         synchronized(remoteLock) {
             require(!controller.currentState.connected || config.bluetoothAddress == connectedAddress) { "Bluetoothを切断して選択した機器で待受を開始してください" }
             remoteSession = UUID.randomUUID().toString()
+            sentMinute = -1L
             reports.clear()
             seenCommands.clear()
             remoteRunning = true
@@ -157,6 +162,13 @@ class RelayService : Service() {
                 .put("state", JSONObject().put("connected", state.connected).put("ready", state.canRun && state.channels.all { it == RelayChannelState.OFF })
                     .put("busy", state.busy).put("status", state.status).put("channels", JSONArray(state.channels.map { it.name })))
                 .put("results", JSONArray(pending))
+            val telemetry = runCatching {
+                battery?.state?.value?.payload(SystemClock.elapsedRealtime(), sentMinute)?.takeIf {
+                    // Leave room for all command reports on legacy Workers (8192 byte body limit).
+                    payload.toString().toByteArray().size + it.toString().toByteArray().size < 8170
+                }
+            }.getOrNull()
+            if (telemetry != null) payload.put("battery", telemetry)
             val sentAt = SystemClock.elapsedRealtime()
             val reply = client.poll(payload)
             val elapsed = SystemClock.elapsedRealtime() - sentAt
@@ -164,6 +176,7 @@ class RelayService : Service() {
             synchronized(remoteLock) {
                 if (!remoteRunning || session != remoteSession) return
                 reports.removeAll(pending.toSet())
+                telemetry?.optJSONObject("minute")?.let { sentMinute = it.optLong("start", -1L) }
                 remoteStatus = "遠隔待受中 / サーバー接続OK"
                 val raw = reply.optJSONObject("command")
                 if (raw != null) {
@@ -231,6 +244,7 @@ class RelayService : Service() {
 
     override fun onDestroy() {
         destroyed = true
+        battery?.close()
         cameraManager?.close()
         cameraManager = null
         synchronized(remoteLock) {

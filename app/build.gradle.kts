@@ -10,7 +10,7 @@ require(aiAbi == null || aiAbi in setOf("arm64-v8a", "armeabi-v7a", "x86_64", "x
 
 android {
     namespace = "dev.aw.engineremotecontroller"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "dev.aw.engineremotecontroller"
@@ -59,6 +59,11 @@ android {
 }
 
 dependencies {
+    implementation("com.github.mik3y:usb-serial-for-android:3.12.0") {
+        // Java drivers only. Use the app's Kotlin and AndroidX annotation versions.
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
+        exclude(group = "androidx.annotation", module = "annotation")
+    }
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
 
     implementation(libs.androidx.core.ktx)

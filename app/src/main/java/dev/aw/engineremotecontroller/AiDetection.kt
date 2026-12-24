@@ -56,8 +56,8 @@ internal class DetectionTracker {
             val hit = detections.filter { it.target == target }.maxByOrNull { it.confidence }
             if (track.lastSeen?.let { now - it >= 30_000 } == true) track.active = false
             if (hit != null) track.lastSeen = now
-            track.hits.addLast(hit != null)
-            if (track.hits.size > config.window) track.hits.removeFirst()
+            track.hits.add(hit != null)
+            if (track.hits.size > config.window) track.hits.removeAt(0)
             if (hit == null || track.active || track.hits.count { it } < config.required) return@mapNotNull null
             track.active = true
             if (track.lastEvent?.let { now - it < config.suppressionSeconds * 1000L } == true) return@mapNotNull null
